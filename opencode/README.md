@@ -10,7 +10,7 @@ Global OpenCode configuration from the Mac mini, packaged for a fresh Mac
 | `opencode.jsonc` | Global config: default model, custom providers, subagents, plugin, MCP servers |
 | `cli.json` | TUI preferences (theme, diffs, session layout) |
 | `AGENTS.md` | Global instructions (caveman response style, operating boundaries) |
-| `install.sh` | Installs OpenCode via Homebrew and copies the three files above |
+| `install.sh` | Installs OpenCode via Homebrew, pinned `chrome-devtools-mcp` under `~/.local`, and copies the three files above |
 | `env.example` | Names of the environment variables providers need |
 
 Installed to `~/.config/opencode/` (or `$XDG_CONFIG_HOME/opencode`).
@@ -19,7 +19,7 @@ Installed to `~/.config/opencode/` (or `$XDG_CONFIG_HOME/opencode`).
 
 - macOS on Apple Silicon or Intel
 - [Homebrew](https://brew.sh)
-- Node.js (for `npx`-based MCP server) and [uv](https://docs.astral.sh/uv/) (for Serena):
+- Node.js/npm (for Serena's `npx` MCP server and the pinned Chrome MCP install) and [uv](https://docs.astral.sh/uv/) (for Serena):
   `brew install node uv`
 
 ## Setup
@@ -44,21 +44,19 @@ Set them in your shell or secret manager (1Password, Keychain) before starting
 OpenCode:
 
 ```bash
-export AGNES_API_KEY=...
-export SENSENOVA_API_KEY=...
-export MISTRAL_API_KEY=...
-export OPENXLAB_API_KEY=...
-export ATRIA_API_KEY=...
 export PANOPTICLLM_APIKEY=...
 export Z_AI_API_KEY=...
 ```
 
-`env.example` is the template. Never commit filled-in values.
+Only the Panoptic custom endpoint needs a key here. Cloud providers come from
+`opencode auth login`; Mistral keys may still be used by other harnesses, not
+by OpenCode. `env.example` is the template. Never commit filled-in values.
 
 ## Included
 
 - Default model `opencode-go/deepseek-v4.1-flash` (same as the mini; change via `/models` if unavailable)
-- Providers: Agnes AI, SenseNova, Mistral, OpenXLab, Atria, Panoptic LLM, local Ollama auto-discovery
+- Providers: Panoptic LLM only as a custom endpoint; cloud providers auto-discovered from auth
+- `disabled_providers: ["ollama"]` hides the auto-discovered local Ollama models even when the server runs for Hermes/OpenClaw
 - Subagents: `vision` (Kimi K3), `architect` (GLM-5.3)
 - Plugin: `github:eddy-lau/opencode-file-viewer`
 - MCP servers: `zai-mcp-server` (npx), `serena` (uvx)
@@ -209,10 +207,21 @@ advertised version; any value ≥ Chrome 100 satisfies WhatsApp and Teams.
 
 | Harness | Wiring |
 |---|---|
-| OpenCode | `mcp.chrome_devtools` = `npx -y chrome-devtools-mcp@latest --browserUrl http://127.0.0.1:9229 --no-usage-statistics` |
-| ZCode | same command in `~/.zcode/cli/config.json`; restart ZCode or start a new session |
-| OpenClaw | `browser.attachOnly=true`, `browser.defaultProfile=shared`, `browser.profiles.shared.cdpUrl=http://127.0.0.1:9229`; `mcp.servers.chrome_devtools` uses the same command |
-| Hermes | `browser.cdp_url=http://127.0.0.1:9229`; `skills.external_dirs: ["~/.agents/skills"]`; MCP server `chrome_devtools` uses the same command |
+| OpenCode | `~/.local/bin/chrome-devtools-mcp --browserUrl http://127.0.0.1:9229 --no-usage-statistics --no-performance-crux`; 45 s startup / 30 s catalog / 10 min execution |
+| ZCode | `npx -y chrome-devtools-mcp@latest --browserUrl http://127.0.0.1:9229 --no-usage-statistics` in `~/.zcode/cli/config.json`; restart ZCode or start a new session |
+| OpenClaw | `browser.attachOnly=true`, `browser.defaultProfile=shared`, `browser.profiles.shared.cdpUrl=http://127.0.0.1:9229`; MCP uses the ZCode command |
+| Hermes | `browser.cdp_url=http://127.0.0.1:9229`; `skills.external_dirs: ["~/.agents/skills"]`; MCP uses the ZCode command |
+
+OpenCode uses a pinned local install instead of `npx @latest`, so an external DNS
+or npm-registry outage cannot stall MCP startup. Install or update it while online:
+
+```bash
+npm install -g --prefix "$HOME/.local" --no-audit --no-fund \
+  chrome-devtools-mcp@1.14.0
+```
+
+Then run `/reload` in OpenCode. `--no-performance-crux` also prevents performance
+tools from sending trace URLs to Google's CrUX API.
 
 `chrome-devtools-mcp` is stdio, so each harness runs its own MCP process. The
 shared state is the Chrome profile and its tabs, not the MCP server. Teams uses
@@ -256,8 +265,9 @@ Machine-local pieces:
 Requirements:
 
 - `chrome_devtools` MCP server:
-  `npx -y chrome-devtools-mcp@latest --browserUrl http://127.0.0.1:9229 --no-usage-statistics`
-  with a 900000 ms timeout. It attaches to the shared headless Chrome; see
+  `~/.local/bin/chrome-devtools-mcp --browserUrl http://127.0.0.1:9229 --no-usage-statistics --no-performance-crux`
+  with 45 s startup, 30 s catalog, and 10 min execution timeouts. It attaches to
+  the shared headless Chrome; see
   [Shared Chrome for browser automation](#shared-chrome-for-browser-automation).
 - The ZCode remote tab open in the shared Chrome profile, signed in with the
   same Z.ai account as the desktop app, with a task/session view open. In headless
@@ -398,7 +408,6 @@ changing its command or MCP config.
 |---|---|
 | API keys and OAuth tokens | Secrets. Use `opencode auth login` and env vars. |
 | Local plugins (`caveman`, `ponytail`, `shared-memory`, `rtk`) | Live on the mini's filesystem or a separate repo |
-| `kapitsa` provider and its models | Local inference server on the mini |
 | `android_emulator` / `ios_simulator` MCP servers | Depend on vendored packages under `~/.config/opencode/vendor` |
 | Sessions, database, logs, worktrees | Machine-local state under `~/.local/share/opencode` |
 
@@ -421,6 +430,7 @@ Review before copying — some skills reference absolute paths or local MCP serv
 | Legacy config wins | Another `opencode.json` exists; this script moves it to `backups/` |
 | Provider missing from `/models` | Env var not set, or run `opencode auth login` |
 | MCP server not connected | `opencode mcp list`, then `/mcps` to authenticate |
+| `chrome_devtools` `Request timed out` | Check DNS to `registry.npmjs.org`; OpenCode must use the pinned `~/.local/bin/chrome-devtools-mcp`, not `npx @latest` |
 | Shared Chrome not reachable | `curl -s http://127.0.0.1:9229/json/version`; `launchctl print gui/$(id -u)/ai.chrome.shared`. If `--Browser`/`User-Agent` says `HeadlessChrome`, the UA override is missing |
 | Dock Chrome icon opens no window | The automation browser is the real Chrome app. Check `launchctl print` program path; it must be Chrome for Testing |
 | MCP still points at old profile | `ps aux \| grep chrome-devtools-mcp`; the args should include `--browserUrl http://127.0.0.1:9229` |

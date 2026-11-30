@@ -52,6 +52,11 @@ run install -m 0644 "$SRC/opencode.jsonc" "$DEST/opencode.jsonc"
 run install -m 0644 "$SRC/cli.json" "$DEST/cli.json"
 run install -m 0644 "$SRC/AGENTS.md" "$DEST/AGENTS.md"
 
+# chrome-devtools-mcp: pin locally so MCP startup never needs npm registry DNS.
+say "installing pinned chrome-devtools-mcp"
+run npm install --global --prefix "$HOME/.local" --no-audit --no-fund \
+  chrome-devtools-mcp@1.14.0
+
 # qwen-image: image generation on the Panoptic LLM gateway.
 run mkdir -p "$HOME/.local/bin"
 for tool in qwen-image qwen-edit; do
