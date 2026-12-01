@@ -451,8 +451,15 @@ function BoardPanel(props: { panel: any }) {
     })
   })
 
+  onMount(() => {
+    // Claim panel input immediately, so the first keypress reaches this layer
+    // instead of being swallowed by the host composer.
+    props.panel?.focus?.()
+  })
+
   context.keymap.layer(() => ({
     mode: "global",
+    priority: 100,
     commands: [
       { id: "kanban-panel.prev", bind: "h", enabled: () => !dialogOpen(), run: () => switchStatus(-1) },
       { id: "kanban-panel.next", bind: "l", enabled: () => !dialogOpen(), run: () => switchStatus(1) },
