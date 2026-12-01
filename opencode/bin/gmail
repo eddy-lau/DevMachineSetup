@@ -1,0 +1,711 @@
+#!/usr/bin/env python3
+"""Read-only Gmail access for agents.
+
+Reads Gmail over IMAP with an app password kept in the login keychain. Every
+mailbox is opened with EXAMINE, so nothing is ever marked read, moved, or
+deleted — the tool cannot write to the account at all.
+
+Two search engines are needed because Gmail's `X-GM-RAW` (full Gmail query
+syntax) rejects non-ASCII criteria:
+
+  * ASCII queries      -> X-GM-RAW, so `from:` `has:attachment` `newer_than:7d`
+                          `label:` all behave exactly as in the Gmail box.
+  * Non-ASCII queries  -> standard SEARCH with CHARSET UTF-8 and IMAP
+                          literals, mapping the same field prefixes onto
+                          SUBJECT / TEXT / FROM.
+
+Usage:
+  gmail check
+  gmail mailboxes
+  gmail labels
+  gmail search "from:hksu.org.hk newer_than:30d" [--mailbox INBOX] [--max 20] [--json]
+  gmail read <id> [--json]
+  gmail thread <id> [--json]
+  gmail attachments <id> [--dest DIR] [--json]
+
+`<id>` is a Gmail X-GM-MSGID, which is stable across label moves; a
+`<mailbox>:<uid>` pair is also accepted. Message ids resolve through All Mail,
+so an id found in INBOX still works after the mail is archived or labelled.
+
+Environment:
+  GMAIL_ACCOUNT          account to read (default eddy.lau@gmail.com)
+  GMAIL_KEYCHAIN_SERVICE keychain service name (default gmail-imap)
+"""
+
+from __future__ import annotations
+
+import argparse
+import email
+import imaplib
+import json
+import re
+import ssl
+import subprocess
+import sys
+from datetime import datetime, timezone, timedelta
+from email.header import decode_header, make_header
+from email.utils import parseaddr
+from html.parser import HTMLParser
+from pathlib import Path
+
+ACCOUNT = "eddy.lau@gmail.com"
+KEYCHAIN_SERVICE = "gmail-imap"
+HOST = "imap.gmail.com"
+PORT = 993
+TIMEOUT = 45
+HKT = timezone(timedelta(hours=8))
+
+# Gmail query prefixes that map onto standard IMAP SEARCH keys. Used only for
+# the non-ASCII path; the ASCII path hands the whole string to X-GM-RAW.
+FIELD_KEYS = {
+    "subject": "SUBJECT",
+    "from": "FROM",
+    "to": "TO",
+    "cc": "CC",
+    "body": "BODY",
+    "text": "TEXT",
+    "label": "X-GM-RAW",  # handled separately as an ASCII-only qualifier
+}
+
+# Standard IMAP keys passed through verbatim on the non-ASCII path.
+PASSTHROUGH = {
+    "ALL", "UNSEEN", "SEEN", "ANSWERED", "UNANSWERED", "FLAGGED", "UNFLAGGED",
+    "DELETED", "UNDELETED", "DRAFT", "UNDRAFT", "RECENT", "NEW", "OLD",
+}
+
+
+class _HTMLText(HTMLParser):
+    """Minimal HTML to text: block tags become newlines, script/style dropped."""
+
+    BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "hr"}
+    SKIP = {"script", "style", "head"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:  # noqa: ANN001
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.out.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+        elif tag in self.BLOCK:
+            self.out.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            self.out.append(data)
+
+    def text(self) -> str:
+        return "".join(self.out)
+
+
+def die(message: str, code: int = 1) -> None:
+    print(f"gmail: {message}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def keychain_password(account: str, service: str) -> str:
+    proc = subprocess.run(
+        ["security", "find-generic-password", "-s", service, "-a", account, "-w"],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        die(
+            f"no app password in keychain (service {service}, account {account}).\n"
+            f"Store one with:\n"
+            f"  security add-generic-password -U -s {service} -a {account} -w '<app password>'"
+        )
+    return proc.stdout.strip()
+
+
+def connect(account: str, service: str) -> imaplib.IMAP4_SSL:
+    conn = imaplib.IMAP4_SSL(HOST, PORT, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
+    try:
+        conn.login(account, keychain_password(account, service))
+    except imaplib.IMAP4.error as exc:
+        die(f"IMAP login failed for {account}: {exc}")
+    return conn
+
+
+def quote(mailbox: str) -> str:
+    """IMAP mailbox names containing spaces or brackets must be quoted."""
+    if mailbox.startswith('"') and mailbox.endswith('"'):
+        return mailbox
+    if re.search(r'[\s/\[\]]', mailbox):
+        return f'"{mailbox}"'
+    return mailbox
+
+
+def select(conn, mailbox: str, readonly: bool = True) -> int:
+    try:
+        status, data = conn.select(quote(mailbox), readonly=readonly)
+    except imaplib.IMAP4.error as exc:
+        die(f"cannot open mailbox {mailbox}: {exc}")
+    if status != "OK":
+        die(f"cannot open mailbox {mailbox}: {data}")
+    return int(data[0]) if data and data[0] else 0
+
+
+def decode(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return str(make_header(decode_header(value)))
+    except Exception:  # noqa: BLE001
+        return str(value)
+
+
+def parse_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    from email.utils import parsedate_to_datetime
+    try:
+        parsed = parsedate_to_datetime(value)
+    except Exception:  # noqa: BLE001
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def html_to_text(raw: str) -> str:
+    parser = _HTMLText()
+    try:
+        parser.feed(raw)
+    except Exception:  # noqa: BLE001
+        return raw
+    return parser.text()
+
+
+def normalise(text: str, limit: int = 20000) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t\xa0]+", " ", text)
+    text = "\n".join(line.strip() for line in text.split("\n") if line.strip())
+    if len(text) > limit:
+        text = text[:limit].rstrip() + " …"
+    return text
+
+
+def body_and_attachments(msg: email.message.Message) -> tuple[str, list[dict]]:
+    plain: list[str] = []
+    html: list[str] = []
+    attachments: list[dict] = []
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.get_content_maintype() == "multipart":
+            continue
+        filename = part.get_filename()
+        disposition = str(part.get("Content-Disposition") or "").lower()
+        if filename or "attachment" in disposition:
+            payload = part.get_payload(decode=True) or b""
+            attachments.append(
+                {
+                    "filename": decode(filename),
+                    "content_type": part.get_content_type(),
+                    "size": len(payload),
+                }
+            )
+            continue
+        ctype = part.get_content_type()
+        if ctype not in ("text/plain", "text/html"):
+            continue
+        try:
+            payload = part.get_payload(decode=True) or b""
+            charset = part.get_content_charset() or "utf-8"
+            text = payload.decode(charset, errors="replace")
+        except Exception:  # noqa: BLE001
+            continue
+        (plain if ctype == "text/plain" else html).append(text)
+
+    if plain:
+        return normalise("\n".join(plain)), attachments
+    if html:
+        return normalise(html_to_text("\n".join(html))), attachments
+    return "", attachments
+
+
+def summarise(msg: email.message.Message, uid: str | None = None, meta: dict | None = None) -> dict:
+    name, addr = parseaddr(decode(msg.get("From")))
+    recipients = [f"{n or a} <{a}>" if a else n
+                  for n, a in email.utils.getaddresses([decode(msg.get("To"))]) if (n or a)]
+    received = parse_date(msg.get("Date"))
+    meta = meta or {}
+    return {
+        "id": meta.get("msgid"),
+        "thread_id": meta.get("thrid"),
+        "uid": uid,
+        "date": received.astimezone(HKT).isoformat(timespec="minutes") if received else None,
+        "from": name or addr,
+        "from_addr": addr,
+        "to": ", ".join(recipients),
+        "subject": decode(msg.get("Subject")),
+        "labels": sorted(meta.get("labels") or []),
+    }
+
+
+# ---------------------------------------------------------------------------
+# search
+
+
+def is_ascii(value: str) -> bool:
+    try:
+        value.encode("ascii")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def tokenize(query: str) -> list[str]:
+    """Split on whitespace but keep "quoted phrases" together."""
+    return re.findall(r'"[^"]*"|\S+', query)
+
+
+def split_field(token: str) -> tuple[str | None, str]:
+    match = re.match(r"^([a-zA-Z_]+):(.+)$", token)
+    if not match:
+        return None, token
+    return match.group(1).lower(), match.group(2)
+
+
+def ascii_search(conn, query: str, max_results: int) -> list[str]:
+    """X-GM-RAW: the whole query goes to Gmail unchanged."""
+    def run(criteria: bytes) -> list[str]:
+        status, data = conn.uid("SEARCH", None, criteria)
+        if status != "OK":
+            die(f"search failed: {data}")
+        return [u.decode() for u in (data[0] or b"").split() if u]
+
+    uids = run(b'(X-GM-RAW "' + query.replace('"', '').encode("ascii") + b'")')
+    return uids[-max_results:]
+
+
+def literal_search(conn, criteria_prefix: bytes, payload: bytes) -> list[str]:
+    """Send one IMAP literal; imaplib cannot express these itself."""
+    tag = conn._new_tag()  # noqa: SLF001
+    conn.send(tag + b" " + criteria_prefix + b" {" + str(len(payload)).encode() + b"}\r\n")
+    continuation = conn.readline()
+    if b"+" not in continuation:
+        die(f"server refused literal: {continuation[:120]!r}")
+    conn.send(payload + b"\r\n")
+    hits: list[str] = []
+    while True:
+        line = conn.readline()
+        if not line:
+            break
+        if line.startswith(b"* SEARCH"):
+            hits += [u.decode() for u in line.split()[2:] if u.isdigit()]
+        if line.startswith(tag):
+            break
+    return hits
+
+
+def unicode_search(conn, query: str, max_results: int) -> list[str]:
+    """CHARTSET UTF-8 path: map field prefixes, send CJK terms as literals."""
+    ascii_criteria: list[str] = []
+    cjk_terms: list[tuple[str, str]] = []  # (imap key, value)
+
+    for token in tokenize(query):
+        field, value = split_field(token)
+        value = value.strip('"')
+        if field and field in FIELD_KEYS and FIELD_KEYS[field] != "X-GM-RAW":
+            key = FIELD_KEYS[field]
+        elif field:
+            # label:, has:, is:, newer_than: have no standard equivalent.
+            if is_ascii(value):
+                ascii_criteria.append(f'{field.upper()} "{value}"')
+                continue
+            key = "TEXT"
+        else:
+            key = "TEXT"
+
+        if is_ascii(value):
+            ascii_criteria.append(f'{key} "{value}"')
+        else:
+            cjk_terms.append((key, value))
+
+    if not cjk_terms:
+        joined = " ".join(ascii_criteria) or "ALL"
+        status, data = conn.uid("SEARCH", None, joined)
+        if status != "OK":
+            die(f"search failed: {data}")
+        return [u.decode() for u in (data[0] or b"").split() if u][-max_results:]
+
+    prefix = b"UID SEARCH CHARSET UTF-8"
+    if ascii_criteria:
+        prefix += b" " + " ".join(ascii_criteria).encode("ascii")
+    # One literal per CJK term, combined in a single command where possible;
+    # IMAP only allows the literal at the end, so chain them by re-searching.
+    hits: set[str] | None = None
+    for key, value in cjk_terms:
+        part = literal_search(conn, prefix + f" {key}".encode("ascii"), value.encode("utf-8"))
+        current = set(part)
+        hits = current if hits is None else (hits & current)
+    return sorted(hits or set(), key=int)[-max_results:]
+
+
+def headers_by_uid(conn, uids: list[str]) -> list[dict]:
+    if not uids:
+        return []
+    seq = ",".join(uids)
+    fields = "X-GM-MSGID X-GM-THRID X-GM-LABELS"
+    status, data = conn.uid(
+        "FETCH", seq,
+        f"({fields} BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])",
+    )
+    if status != "OK":
+        die(f"fetch failed: {data}")
+
+    results: list[dict] = []
+    for item in data:
+        if not isinstance(item, tuple):
+            continue
+        head = item[0].decode("utf-8", errors="replace") if isinstance(item[0], bytes) else str(item[0])
+        uid = re.search(r"UID (\d+)", head)
+        gm = re.search(r"X-GM-MSGID (\d+)", head)
+        thrid = re.search(r"X-GM-THRID (\d+)", head)
+        labels_raw = re.search(r'X-GM-LABELS \(([^)]*)\)', head)
+        msg = email.message_from_bytes(item[1])
+        meta = {
+            "msgid": gm.group(1) if gm else None,
+            "thrid": thrid.group(1) if thrid else None,
+            "labels": parse_labels(labels_raw.group(1)) if labels_raw else set(),
+        }
+        results.append(summarise(msg, uid.group(1) if uid else None, meta))
+    return results
+
+
+def parse_labels(raw: str) -> set[str]:
+    labels: set[str] = set()
+    for token in re.findall(r'"(?:[^"\\]|\\.)*"|\S+', raw):
+        token = token.strip('"').replace("\\\\", "\\")
+        if token:
+            labels.add(token)
+    return labels
+
+
+# ---------------------------------------------------------------------------
+# id resolution
+
+
+def resolve(conn, ident: str) -> tuple[str, str]:
+    """Return (mailbox, uid) for an X-GM-MSGID or "<mailbox>:<uid>"."""
+    if ":" in ident:
+        mailbox, _, uid = ident.rpartition(":")
+        if mailbox and uid.isdigit():
+            return mailbox, uid
+        die(f"unrecognised id {ident!r}: <mailbox>:<uid> needs a numeric uid")
+    if not re.fullmatch(r"\d+", ident):
+        die(f"unrecognised id {ident!r}: expected an X-GM-MSGID or <mailbox>:<uid>")
+
+    for mailbox in ('"[Gmail]/All Mail"', "INBOX"):
+        select(conn, mailbox)
+        status, data = conn.uid("SEARCH", None, f"X-GM-MSGID {ident}")
+        if status == "OK" and data and data[0]:
+            uids = [u.decode() for u in data[0].split() if u.isdigit()]
+            if uids:
+                return mailbox, uids[0]
+    die(f"message {ident} not found in All Mail or INBOX")
+
+
+def fetch_message(conn, mailbox: str, uid: str) -> tuple[email.message.Message, dict]:
+    """Return (message, meta). X-GM-MSGID/THRID/LABELS are IMAP-only, not headers."""
+    select(conn, mailbox)
+    status, data = conn.uid("FETCH", uid, "(X-GM-MSGID X-GM-THRID X-GM-LABELS BODY.PEEK[])")
+    if status != "OK" or not data or not isinstance(data[0], tuple):
+        die(f"cannot fetch message uid {uid} in {mailbox}")
+    head = data[0][0].decode("utf-8", errors="replace")
+    labels_raw = re.search(r'X-GM-LABELS \(([^)]*)\)', head)
+    msgid = re.search(r"X-GM-MSGID (\d+)", head)
+    thrid = re.search(r"X-GM-THRID (\d+)", head)
+    meta = {
+        "msgid": msgid.group(1) if msgid else None,
+        "thrid": thrid.group(1) if thrid else None,
+        "labels": parse_labels(labels_raw.group(1)) if labels_raw else set(),
+    }
+    return email.message_from_bytes(data[0][1]), meta
+
+
+# ---------------------------------------------------------------------------
+# commands
+
+
+def cmd_check(args) -> int:
+    account = args.account
+    conn = connect(account, args.keychain)
+    try:
+        status, data = conn.list()
+        mailboxes = len(data) if status == "OK" else 0
+        count = select(conn, "INBOX")
+        print(json.dumps({
+            "ok": True,
+            "account": account,
+            "host": HOST,
+            "mailboxes": mailboxes,
+            "inbox_messages": count,
+            "read_only": True,
+        }, indent=1))
+    finally:
+        close(conn)
+    return 0
+
+
+def close(conn) -> None:
+    for op in (conn.close, conn.logout):
+        try:
+            op()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def cmd_mailboxes(args) -> int:
+    conn = connect(args.account, args.keychain)
+    try:
+        status, data = conn.list()
+        names = []
+        for entry in data or []:
+            line = entry.decode() if isinstance(entry, bytes) else str(entry)
+            match = re.search(r'"([^"]*)"\s*$', line)
+            names.append(match.group(1) if match else line.rsplit(" ", 1)[-1].strip('"'))
+        if args.json:
+            print(json.dumps({"mailboxes": names}, indent=1, ensure_ascii=False))
+        else:
+            for name in names:
+                print(name)
+    finally:
+        close(conn)
+    return 0
+
+
+def cmd_labels(args) -> int:
+    conn = connect(args.account, args.keychain)
+    try:
+        select(conn, "INBOX")
+        status, data = conn.list()
+        labels = []
+        for entry in data or []:
+            line = entry.decode() if isinstance(entry, bytes) else str(entry)
+            match = re.search(r'"([^"]*)"\s*$', line)
+            name = match.group(1) if match else ""
+            if not name:
+                continue
+            if name.startswith("[Gmail]") or name.startswith("[Google"):
+                continue
+            labels.append(name)
+        if args.json:
+            print(json.dumps({"labels": labels}, indent=1, ensure_ascii=False))
+        else:
+            for name in labels:
+                print(name)
+    finally:
+        close(conn)
+    return 0
+
+
+def cmd_search(args) -> int:
+    query = " ".join(args.query).strip()
+    if not query:
+        die("empty query")
+    conn = connect(args.account, args.keychain)
+    try:
+        select(conn, args.mailbox)
+        engine = "x-gm-raw" if is_ascii(query) else "charset-utf8"
+        uids = ascii_search(conn, query, args.max) if is_ascii(query) else unicode_search(conn, query, args.max)
+        rows = headers_by_uid(conn, uids)
+        rows.sort(key=lambda r: r["date"] or "", reverse=True)
+        if args.json:
+            print(json.dumps({"query": query, "mailbox": args.mailbox, "engine": engine,
+                              "count": len(rows), "results": rows}, indent=1, ensure_ascii=False))
+        else:
+            print(f"{len(rows)} result(s) in {args.mailbox} [{engine}]")
+            for row in rows:
+                print(f"{row['id']}  {row['date'] or '?'}  {row['from'][:28]:<28} {row['subject'][:70]}")
+    finally:
+        close(conn)
+    return 0
+
+
+def cmd_read(args) -> int:
+    conn = connect(args.account, args.keychain)
+    try:
+        mailbox, uid = resolve(conn, args.id)
+        msg, meta = fetch_message(conn, mailbox, uid)
+        text, attachments = body_and_attachments(msg)
+        row = summarise(msg, uid, meta)
+        row.update({"mailbox": mailbox, "text": text, "attachments": attachments,
+                    "message_id_header": msg.get("Message-ID")})
+        if args.json:
+            print(json.dumps(row, indent=1, ensure_ascii=False))
+        else:
+            print(f"id:       {row['id']}")
+            print(f"date:     {row['date']}")
+            print(f"from:     {row['from']} <{row['from_addr']}>")
+            print(f"to:       {row['to']}")
+            print(f"subject:  {row['subject']}")
+            if attachments:
+                print(f"files:    {', '.join(a['filename'] or '(unnamed)' for a in attachments)}")
+            print()
+            print(text)
+    finally:
+        close(conn)
+    return 0
+
+
+def cmd_thread(args) -> int:
+    conn = connect(args.account, args.keychain)
+    try:
+        select(conn, '"[Gmail]/All Mail"')
+        # Resolve to a thread id first, then pull every message in it.
+        if re.fullmatch(r"\d+", args.id):
+            status, data = conn.uid("SEARCH", None, f"X-GM-MSGID {args.id}")
+            thrid = None
+            if status == "OK" and data and data[0]:
+                uid = data[0].split()[0].decode()
+                status, payload = conn.uid("FETCH", uid, "(X-GM-THRID)")
+                if status == "OK" and payload:
+                    # A metadata-only FETCH returns bytes, not a (head, body) tuple.
+                    first = payload[0]
+                    head = first[0].decode() if isinstance(first, tuple) else first.decode()
+                    match = re.search(r"X-GM-THRID (\d+)", head)
+                    thrid = match.group(1) if match else None
+            if not thrid:
+                die(f"message {args.id} not found")
+        else:
+            thrid = args.id
+
+        status, data = conn.uid("SEARCH", None, f"X-GM-THRID {thrid}")
+        if status != "OK":
+            die(f"thread search failed: {data}")
+        uids = [u.decode() for u in (data[0] or b"").split() if u.isdigit()]
+        rows = []
+        for uid in uids:
+            msg, meta = fetch_message(conn, '"[Gmail]/All Mail"', uid)
+            text, attachments = body_and_attachments(msg)
+            row = summarise(msg, uid, meta)
+            row.update({"text": text, "attachments": attachments})
+            rows.append(row)
+        rows.sort(key=lambda r: r["date"] or "")
+        if args.json:
+            print(json.dumps({"thread_id": thrid, "count": len(rows), "messages": rows},
+                             indent=1, ensure_ascii=False))
+        else:
+            print(f"thread {thrid}: {len(rows)} message(s)")
+            for row in rows:
+                print(f"\n--- {row['date']} · {row['from']} ---")
+                print(f"subject: {row['subject']}")
+                if row["attachments"]:
+                    print(f"files:   {', '.join(a['filename'] or '(unnamed)' for a in row['attachments'])}")
+                print(row["text"][:2000])
+    finally:
+        close(conn)
+    return 0
+
+
+def cmd_attachments(args) -> int:
+    conn = connect(args.account, args.keychain)
+    try:
+        mailbox, uid = resolve(conn, args.id)
+        msg, _meta = fetch_message(conn, mailbox, uid)
+        _, attachments = body_and_attachments(msg)
+
+        # Re-walk for the actual payloads.
+        saved = []
+        if args.dest:
+            dest = Path(args.dest).expanduser()
+            dest.mkdir(parents=True, exist_ok=True)
+
+        for part in (msg.walk() if msg.is_multipart() else [msg]):
+            if part.get_content_maintype() == "multipart":
+                continue
+            filename = part.get_filename()
+            disposition = str(part.get("Content-Disposition") or "").lower()
+            if not filename and "attachment" not in disposition:
+                continue
+            payload = part.get_payload(decode=True) or b""
+            name = decode(filename) or f"attachment-{len(saved) + 1}"
+            safe = re.sub(r"[/\\\x00]", "_", name).strip() or "attachment"
+            record = {"filename": name, "content_type": part.get_content_type(), "size": len(payload)}
+            if args.dest:
+                target = dest / safe
+                counter = 1
+                while target.exists():
+                    target = dest / f"{Path(safe).stem}-{counter}{Path(safe).suffix}"
+                    counter += 1
+                target.write_bytes(payload)
+                record["path"] = str(target)
+            saved.append(record)
+
+        if args.json:
+            print(json.dumps({"id": args.id, "attachments": saved}, indent=1, ensure_ascii=False))
+        else:
+            if not saved:
+                print("no attachments")
+            for record in saved:
+                where = record.get("path") or "(not saved)"
+                print(f"{record['filename']}  {record['content_type']}  {record['size']} bytes  {where}")
+    finally:
+        close(conn)
+    return 0
+
+
+def main() -> int:
+    # Two parent parsers so `--json` works before OR after the subcommand:
+    # a subparser default would otherwise overwrite a value given earlier.
+    common_top = argparse.ArgumentParser(add_help=False)
+    common_top.add_argument("-a", "--account", default=ACCOUNT)
+    common_top.add_argument("--keychain", default=KEYCHAIN_SERVICE)
+    common_top.add_argument("--json", action="store_true", help="Machine-readable output")
+
+    common_sub = argparse.ArgumentParser(add_help=False)
+    common_sub.add_argument("-a", "--account", default=argparse.SUPPRESS)
+    common_sub.add_argument("--keychain", default=argparse.SUPPRESS)
+    common_sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                            help="Machine-readable output")
+
+    parser = argparse.ArgumentParser(
+        prog="gmail",
+        description="Read-only Gmail access over IMAP.",
+        parents=[common_top],
+    )
+    sub = parser.add_subparsers(dest="action", required=True)
+
+    sub.add_parser("check", parents=[common_sub])
+    sub.add_parser("mailboxes", parents=[common_sub])
+    sub.add_parser("labels", parents=[common_sub])
+
+    search = sub.add_parser("search", parents=[common_sub])
+    search.add_argument("query", nargs="+")
+    search.add_argument("--mailbox", default="INBOX")
+    search.add_argument("--max", type=int, default=20)
+
+    read = sub.add_parser("read", parents=[common_sub])
+    read.add_argument("id")
+
+    thread = sub.add_parser("thread", parents=[common_sub])
+    thread.add_argument("id")
+
+    attachments = sub.add_parser("attachments", parents=[common_sub])
+    attachments.add_argument("id")
+    attachments.add_argument("--dest")
+
+    args = parser.parse_args()
+
+    handlers = {
+        "check": cmd_check,
+        "mailboxes": cmd_mailboxes,
+        "labels": cmd_labels,
+        "search": cmd_search,
+        "read": cmd_read,
+        "thread": cmd_thread,
+        "attachments": cmd_attachments,
+    }
+    return handlers[args.action](args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

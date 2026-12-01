@@ -11,6 +11,8 @@ Global OpenCode configuration from the Mac mini, packaged for a fresh Mac
 | `cli.json` | TUI preferences (theme, diffs, session layout) |
 | `AGENTS.md` | Global instructions (caveman response style, operating boundaries) |
 | `install.sh` | Installs OpenCode via Homebrew, pinned `chrome-devtools-mcp` under `~/.local`, and copies the three files above |
+| `bin/gmail` | Read-only Gmail CLI for agents (IMAP + keychain app password) |
+| `bin/qwen-image`, `bin/qwen-edit` | Image generation and reference-image editing on the Panoptic gateway |
 | `env.example` | Names of the environment variables providers need |
 
 Installed to `~/.config/opencode/` (or `$XDG_CONFIG_HOME/opencode`).
@@ -19,7 +21,7 @@ Installed to `~/.config/opencode/` (or `$XDG_CONFIG_HOME/opencode`).
 
 - macOS on Apple Silicon or Intel
 - [Homebrew](https://brew.sh)
-- Node.js/npm (for Serena's `npx` MCP server and the pinned Chrome MCP install) and [uv](https://docs.astral.sh/uv/) (for Serena):
+- Node.js/npm (for `zai-mcp-server` and the pinned Chrome MCP install) and [uv](https://docs.astral.sh/uv/) (for Serena):
   `brew install node uv`
 
 ## Setup
@@ -59,7 +61,42 @@ by OpenCode. `env.example` is the template. Never commit filled-in values.
 - `disabled_providers: ["ollama"]` hides the auto-discovered local Ollama models even when the server runs for Hermes/OpenClaw
 - Subagents: `vision` (Kimi K3), `architect` (GLM-5.3)
 - Plugin: `github:eddy-lau/opencode-file-viewer`
-- MCP servers: `zai-mcp-server` (npx), `serena` (uvx)
+- MCP servers: `zai-mcp-server` (npx), `serena` (pinned `uvx --from serena-agent==2.1.0`, MCP `2026-07-28`, 120 s startup timeout)
+- CLI tools in `~/.local/bin`: `gmail` (read-only Gmail), `qwen-image`, `qwen-edit`
+
+## Gmail (read-only)
+
+`~/.local/bin/gmail` ([`bin/gmail`](bin/gmail)) lets any agent read the mailbox
+for a task: search, read a message or thread, list and extract attachments.
+
+```bash
+gmail check
+gmail search "from:hksu.org.hk newer_than:30d" --max 10
+gmail read 1883343997714181929
+gmail thread 1883343997714181929
+gmail attachments 1883343997714181929 --dest /tmp/mail
+```
+
+Every mailbox opens with IMAP `EXAMINE`, so the tool cannot mark mail read,
+move, label, delete, or send — a bug in a calling agent cannot damage the
+account. It reads one app password from the login keychain
+(`service gmail-imap`, `account eddy.lau@gmail.com`); nothing is stored in this
+repo or in the OpenCode config:
+
+```bash
+security add-generic-password -U -s gmail-imap -a eddy.lau@gmail.com -w '<app password>'
+```
+
+Searches run on two engines because Gmail's `X-GM-RAW` syntax rejects non-ASCII
+criteria: ASCII queries get full Gmail syntax (`has:attachment`,
+`newer_than:7d`, `label:`), while CJK queries go through
+`SEARCH CHARSET UTF-8`. Mixing the two needs two calls — see the `gmail` skill.
+
+The hourly task-board ingest keeps its own reader
+(`~/.agents/tasks/system/scripts/gmail_fetch.py`) with cursors and redaction.
+They share the keychain item but not code: one is a stateless reader, the other
+feeds the board.
+
 
 ## Panoptic LLM (office)
 

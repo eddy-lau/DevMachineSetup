@@ -64,6 +64,11 @@ for tool in qwen-image qwen-edit; do
   say "linked ~/.local/bin/$tool -> $SRC/bin/$tool"
 done
 
+# gmail: read-only Gmail access for agents. Needs an app password in the login
+# keychain (service gmail-imap) before it can log in.
+run ln -sf "$SRC/bin/gmail" "$HOME/.local/bin/gmail"
+say "linked ~/.local/bin/gmail -> $SRC/bin/gmail"
+
 cat <<EOF
 
 Done. Config: $DEST
