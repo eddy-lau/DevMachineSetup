@@ -365,7 +365,17 @@ function BoardPanel(props: { panel: any }) {
   const context = usePlugin()
   const [data, setData] = createSignal<BoardData | null>(null)
   const [error, setError] = createSignal("")
-  const [selStatus, setSelStatus] = createSignal(0)
+  const [selStatus, rawSetSelStatus] = createSignal(0)
+  const setSelStatus = (value: number) => {
+    if (selStatus() !== 0 && value === 0) {
+      try {
+        throw new Error("who-reset-to-0")
+      } catch (trace) {
+        keyLog(`reset trace: ${(trace as Error).stack?.split("\n").slice(1, 4).join(" | ")}`)
+      }
+    }
+    rawSetSelStatus(value)
+  }
   const [selRow, setSelRow] = createSignal(0)
   const [showArchived, setShowArchived] = createSignal(false)
   const [dialogOpen, setDialogOpen] = createSignal(false)
