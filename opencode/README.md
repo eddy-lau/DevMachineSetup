@@ -64,6 +64,23 @@ by OpenCode. `env.example` is the template. Never commit filled-in values.
 - MCP servers: `zai-mcp-server` (npx), `serena` (pinned `uvx --from serena-agent==2.1.0`, MCP `2026-07-28`, 120 s startup timeout)
 - CLI tools in `~/.local/bin`: `gmail` (read-only Gmail), `qwen-image`, `qwen-edit`
 
+## Kanban TUI plugin
+
+`plugins/agent-tasks-kanban` ([`plugins/agent-tasks-kanban/tui.tsx`](plugins/agent-tasks-kanban/tui.tsx))
+adds a read-only kanban board to the OpenCode TUI. Run `/kanban` (or the
+palette entry "Kanban: open board") to open a route that mirrors the web board:
+status columns, cards with flags (blocked reason, looks handled, prompt queued,
+approval, session, PR), task detail on Enter, `r` refresh, `a` show archive,
+`o` open the web board, `q` back.
+
+- Data comes from the local kanban server at `http://127.0.0.1:8765/api/data`
+  (LaunchAgent `ai.agenttasks.kanban` in the agent-tasks repo). If it is down the
+  board shows the error instead of failing.
+- Read-only: moves and prompts stay in the web app.
+- Loaded by discovery from `~/.config/opencode/plugins/`; `install.sh` creates
+  the symlink. TUI plugins load when the terminal UI starts — restart `opencode`
+  after installing.
+
 ## Gmail (read-only)
 
 `~/.local/bin/gmail` ([`bin/gmail`](bin/gmail)) lets any agent read the mailbox

@@ -64,6 +64,11 @@ for tool in qwen-image qwen-edit; do
   say "linked ~/.local/bin/$tool -> $SRC/bin/$tool"
 done
 
+# agent-tasks kanban: TUI plugin discovered from the global plugins dir.
+run mkdir -p "$DEST/plugins"
+run ln -sfn "$SRC/plugins/agent-tasks-kanban" "$DEST/plugins/agent-tasks-kanban"
+say "linked $DEST/plugins/agent-tasks-kanban -> $SRC/plugins/agent-tasks-kanban"
+
 # gmail: read-only Gmail access for agents. Needs an app password in the login
 # keychain (service gmail-imap) before it can log in.
 run ln -sf "$SRC/bin/gmail" "$HOME/.local/bin/gmail"

@@ -1,0 +1,10 @@
+{
+  "name": "agent-tasks-kanban",
+  "version": "0.1.0",
+  "description": "Read-only kanban board for the agent task system inside the OpenCode TUI",
+  "type": "module",
+  "exports": {
+    "./tui": "./tui.tsx"
+  },
+  "private": true
+}
