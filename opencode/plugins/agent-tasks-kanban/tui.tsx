@@ -433,7 +433,14 @@ function BoardPanel(props: { panel: any }) {
     else context.ui.panel.close()
   }
 
+  const keyLog = (message: string) => {
+    try {
+      appendFileSync("/tmp/kanban-keys.log", `${new Date().toISOString()} ${message}\n`)
+    } catch {}
+  }
+
   const switchStatus = (delta: number) => {
+    keyLog(`switchStatus ${delta} from ${selStatus()} (dialog=${dialogOpen()})`)
     const next = Math.max(0, Math.min(statuses().length - 1, selStatus() + delta))
     setSelStatus(next)
     setSelRow(0)
@@ -448,6 +455,7 @@ function BoardPanel(props: { panel: any }) {
     onCleanup(() => {
       clearInterval(timer)
       process.stdout.off("resize", onResize)
+      keyLog("unmount: popping mode")
       pushModeRef?.()
       pushModeRef = undefined
     })
@@ -457,8 +465,10 @@ function BoardPanel(props: { panel: any }) {
   onMount(() => {
     // Claim panel input: switch the keymap into our own input mode so the very
     // first keypress lands on this layer instead of the host composer.
+    keyLog(`panel mount: width=${String(props.panel?.width)} presentation=${String(props.panel?.presentation)} focused=${String(props.panel?.focused)}`)
     props.panel?.focus?.()
     pushModeRef = context.keymap.mode.push("agent-tasks-kanban")
+    keyLog("mode pushed: agent-tasks-kanban")
   })
 
   context.keymap.layer(() => ({
