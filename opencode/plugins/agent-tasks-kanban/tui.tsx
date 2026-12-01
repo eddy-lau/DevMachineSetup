@@ -456,6 +456,8 @@ function BoardPanel(props: { panel: any }) {
     commands: [
       { id: "kanban-panel.prev", bind: "h", enabled: () => !dialogOpen(), run: () => switchStatus(-1) },
       { id: "kanban-panel.next", bind: "l", enabled: () => !dialogOpen(), run: () => switchStatus(1) },
+      { id: "kanban-panel.arrow-left", bind: "left", enabled: () => !dialogOpen(), run: () => switchStatus(-1) },
+      { id: "kanban-panel.arrow-right", bind: "right", enabled: () => !dialogOpen(), run: () => switchStatus(1) },
       { id: "kanban-panel.up", bind: "up", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.max(0, row - 1)) },
       { id: "kanban-panel.down", bind: "down", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.min(Math.max(0, cards().length - 1), row + 1)) },
       { id: "kanban-panel.k-up", bind: "k", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.max(0, row - 1)) },
@@ -511,7 +513,7 @@ function BoardPanel(props: { panel: any }) {
           </text>
         )}
       </For>
-      <text fg={COLORS.dim}>{"h/l status · ↑↓ card · enter detail · r refresh · a archive · f full · o web · q close"}</text>
+      <text fg={COLORS.dim}>{"←→/h/l status · ↑↓/j/k card · enter detail · r refresh · a archive · f full · o web · q close"}</text>
     </box>
   )
 }
