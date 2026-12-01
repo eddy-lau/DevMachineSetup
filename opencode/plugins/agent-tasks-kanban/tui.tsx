@@ -389,15 +389,11 @@ function BoardPanel(props: { panel: any }) {
   createEffect(() => {
     const list = statuses()
     if (!list.length) return
-    const wanted = requestedStatus
-      ? matchStatus(list, requestedStatus)
-      : (readLastView() ? matchStatus(list, readLastView()) : -1)
+    const wanted = requestedStatus ?? ""
     requestedStatus = null
-    if (wanted >= 0 && wanted !== selStatus()) { setSelStatus(wanted); setSelRow(0); return }
-    if (wanted < 0 && cardsFor(list[selStatus()] ?? "").length === 0 && list.length) {
-      const first = list.findIndex((status) => cardsFor(status).length > 0)
-      if (first >= 0) setSelStatus(first)
-    }
+    if (!wanted) return
+    const index = matchStatus(list, wanted)
+    if (index >= 0) { setSelStatus(index); setSelRow(0) }
   })
   const selected = (): Card | undefined => cards()[Math.min(selRow(), Math.max(0, cards().length - 1))]
 
