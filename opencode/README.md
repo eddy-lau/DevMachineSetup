@@ -68,15 +68,18 @@ by OpenCode. `env.example` is the template. Never commit filled-in values.
 
 `plugins/agent-tasks-kanban` ([`plugins/agent-tasks-kanban/tui.tsx`](plugins/agent-tasks-kanban/tui.tsx))
 adds a read-only kanban board to the OpenCode TUI. Run `/kanban` (or the
-palette entry "Kanban: open board") to open a route that mirrors the web board:
-status columns, cards with flags (blocked reason, looks handled, prompt queued,
-approval, session, PR), task detail on Enter, `r` refresh, `a` show archive,
-`o` open the web board, `q` back.
+palette entry "Kanban: open side panel") to open it beside the current session:
+status tabs, task cards, detail on Enter, refresh, archive toggle and a jump to
+the web board. Inside a session the board occupies the right-hand panel; with no
+session open it falls back to a full-screen route with a toast.
+"Kanban: open full board" in the palette always opens the full route.
 
 - Data comes from the local kanban server at `http://127.0.0.1:8765/api/data`
   (LaunchAgent `ai.agenttasks.kanban` in the agent-tasks repo). If it is down the
   board shows the error instead of failing.
 - Read-only: moves and prompts stay in the web app.
+- Side panel keys: `h`/`l` status, `↑↓`/`j`/`k` card, Enter detail, `r` refresh,
+  `a` archive, `f` fullscreen, `o` web board, `q`/Esc close.
 - Loaded by discovery from `~/.config/opencode/plugins/`; `install.sh` creates
   the symlink. TUI plugins load when the terminal UI starts — restart `opencode`
   after installing.

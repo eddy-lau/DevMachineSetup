@@ -92,6 +92,21 @@ function cardFlags(card: Card): string {
   return flags.join(" · ")
 }
 
+async function showTaskDetail(context: any, card: Card) {
+  let message = `${card.title}\n\n${card.status} · ${card.workspace} · ${card.task_type} · ${card.risk} risk`
+  const flags = cardFlags(card)
+  if (flags) message += `\n${flags}`
+  try {
+    const response = await fetch(`${BOARD_URL}/api/task?id=${encodeURIComponent(card.id)}`, { cache: "no-store" })
+    const detail = (await response.json()) as { ok: boolean; body?: string; error?: string; detail?: string }
+    if (detail.ok) message += `\n\n${String(detail.body ?? "").slice(0, 3000)}`
+    else message += `\n\n${detail.error}: ${detail.detail ?? ""}`
+  } catch (err) {
+    message += `\n\n(could not load detail: ${err instanceof Error ? err.message : String(err)})`
+  }
+  await context.ui.dialog.alert({ title: card.id, message })
+}
+
 function Board() {
   const context = usePlugin()
   const [data, setData] = createSignal<BoardData | null>(null)
@@ -144,20 +159,9 @@ function Board() {
   const showDetail = async () => {
     const card = selectedCard()
     if (!card) return
-    let message = `${card.title}\n\n${card.status} · ${card.workspace} · ${card.task_type} · ${card.risk} risk`
-    const flags = cardFlags(card)
-    if (flags) message += `\n${flags}`
-    try {
-      const response = await fetch(`${BOARD_URL}/api/task?id=${encodeURIComponent(card.id)}`, { cache: "no-store" })
-      const detail = (await response.json()) as { ok: boolean; body?: string; error?: string; detail?: string }
-      if (detail.ok) message += `\n\n${String(detail.body ?? "").slice(0, 3000)}`
-      else message += `\n\n${detail.error}: ${detail.detail ?? ""}`
-    } catch (err) {
-      message += `\n\n(could not load detail: ${err instanceof Error ? err.message : String(err)})`
-    }
     setDialogOpen(true)
     try {
-      await context.ui.dialog.alert({ title: card.id, message })
+      await showTaskDetail(context, card)
     } finally {
       setDialogOpen(false)
     }
@@ -314,6 +318,150 @@ function Compact(props: {
   )
 }
 
+function BoardPanel(props: { panel: any }) {
+  const context = usePlugin()
+  const [data, setData] = createSignal<BoardData | null>(null)
+  const [error, setError] = createSignal("")
+  const [selStatus, setSelStatus] = createSignal(0)
+  const [selRow, setSelRow] = createSignal(0)
+  const [showArchived, setShowArchived] = createSignal(false)
+  const [dialogOpen, setDialogOpen] = createSignal(false)
+  const [bump, setBump] = createSignal(0)
+
+  const statuses = () => {
+    const board = data()
+    if (!board) return [] as string[]
+    const list = showArchived() ? board.columns : board.columns.filter((col) => board.live_columns.includes(col))
+    return list.filter((status) => board.cards.some((card) => card.status === status))
+  }
+  const status = () => statuses()[selStatus()] ?? ""
+  const cards = () => {
+    const board = data()
+    if (!board) return [] as Card[]
+    return board.cards.filter((card) => card.status === status())
+  }
+  createEffect(() => {
+    if (selStatus() >= statuses().length) setSelStatus(Math.max(0, statuses().length - 1))
+  })
+  const selected = (): Card | undefined => cards()[Math.min(selRow(), Math.max(0, cards().length - 1))]
+
+  const load = async () => {
+    try {
+      const next = await fetchBoard()
+      setData(next)
+      setError("")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const openWeb = () => {
+    try {
+      const child = spawn("open", [WEB_URL], { detached: true, stdio: "ignore" })
+      child.unref()
+      context.ui.toast.show({ message: "Opened the web board", variant: "success" })
+    } catch {
+      context.ui.toast.show({ message: `Open ${WEB_URL} in a browser`, variant: "info" })
+    }
+  }
+
+  const detail = async () => {
+    const card = selected()
+    if (!card) return
+    setDialogOpen(true)
+    try {
+      await showTaskDetail(context, card)
+    } finally {
+      setDialogOpen(false)
+    }
+  }
+
+  const close = () => {
+    if (typeof props.panel?.close === "function") props.panel.close()
+    else context.ui.panel.close()
+  }
+
+  const switchStatus = (delta: number) => {
+    setSelStatus((current) => Math.max(0, Math.min(statuses().length - 1, current + delta)))
+    setSelRow(0)
+  }
+
+  onMount(() => {
+    void load()
+    const timer = setInterval(() => void load(), REFRESH_MS)
+    const onResize = () => setBump((value) => value + 1)
+    process.stdout.on("resize", onResize)
+    onCleanup(() => {
+      clearInterval(timer)
+      process.stdout.off("resize", onResize)
+    })
+  })
+
+  context.keymap.layer(() => ({
+    mode: "global",
+    commands: [
+      { id: "kanban-panel.prev", bind: "h", enabled: () => !dialogOpen(), run: () => switchStatus(-1) },
+      { id: "kanban-panel.next", bind: "l", enabled: () => !dialogOpen(), run: () => switchStatus(1) },
+      { id: "kanban-panel.up", bind: "up", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.max(0, row - 1)) },
+      { id: "kanban-panel.down", bind: "down", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.min(Math.max(0, cards().length - 1), row + 1)) },
+      { id: "kanban-panel.k-up", bind: "k", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.max(0, row - 1)) },
+      { id: "kanban-panel.k-down", bind: "j", enabled: () => !dialogOpen(), run: () => setSelRow((row) => Math.min(Math.max(0, cards().length - 1), row + 1)) },
+      { id: "kanban-panel.refresh", bind: "r", enabled: () => !dialogOpen(), run: () => void load() },
+      { id: "kanban-panel.archive", bind: "a", enabled: () => !dialogOpen(), run: () => { setShowArchived((value) => !value); setSelStatus(0); setSelRow(0) } },
+      { id: "kanban-panel.web", bind: "o", enabled: () => !dialogOpen(), run: openWeb },
+      { id: "kanban-panel.detail", bind: "enter", enabled: () => !dialogOpen(), run: () => void detail() },
+      { id: "kanban-panel.detail-return", bind: "return", enabled: () => !dialogOpen(), run: () => void detail() },
+      { id: "kanban-panel.fullscreen", bind: "f", enabled: () => !dialogOpen(), run: () => props.panel?.toggleFullscreen?.() },
+      { id: "kanban-panel.close-q", bind: "q", enabled: () => !dialogOpen(), run: close },
+      { id: "kanban-panel.close-esc", bind: "escape", enabled: () => !dialogOpen(), run: close },
+    ],
+  }))
+
+  const width = () => {
+    void bump()
+    const panelWidth = Number(props.panel?.width)
+    return Number.isFinite(panelWidth) && panelWidth > 0 ? Math.floor(panelWidth) : (process.stdout.columns || 80)
+  }
+  const rows = () => {
+    void bump()
+    return Math.max(4, (process.stdout.rows || 40) - 8)
+  }
+  const limit = () => Math.max(1, Math.floor(rows() / 2))
+  const start = () => Math.max(0, Math.min(selRow() - limit() + 1, Math.max(0, cards().length - limit())))
+  const text = (card: Card) => {
+    const flags = cardFlags(card)
+    return `${card.id}\n  ${String(card.title).slice(0, Math.max(10, width() - 6))}${flags ? `\n  ${flags}` : ""}`
+  }
+
+  return (
+    <box flexDirection="column" width="100%" height="100%" paddingLeft={1} paddingRight={1}>
+      <text fg={COLORS.accent}>
+        {`KANBAN${data()?.generated ? ` · ${data()!.generated.slice(11, 16)}` : ""}${data() ? ` · ${data()!.cards.length} cards` : " · loading…"}`}
+      </text>
+      <Show when={error()}>
+        <text fg={COLORS.high}>{`server: ${error()}`}</text>
+      </Show>
+      <text fg={COLORS.dim}>
+        {statuses()
+          .map((item, index) => (index === selStatus() ? `[${item} ${cards().length}]` : `${item} ${data()!.cards.filter((card) => card.status === item).length}`))
+          .join(" ")}
+      </text>
+      <text fg={COLORS.accent}>{`${status().toUpperCase()} ${cards().length}  (${selStatus() + 1}/${statuses().length})`}</text>
+      <For each={cards().slice(start(), start() + limit())}>
+        {(card, index) => (
+          <text
+            fg={index() === selRow() - start() ? COLORS.text : COLORS.dim}
+            bg={index() === selRow() - start() ? COLORS.selected : undefined}
+          >
+            {text(card)}
+          </text>
+        )}
+      </For>
+      <text fg={COLORS.dim}>{"h/l status · ↑↓ card · enter detail · r refresh · a archive · f full · o web · q close"}</text>
+    </box>
+  )
+}
+
 export default Plugin.define({
   id: "agent-tasks-kanban",
   setup(context) {
@@ -321,15 +469,36 @@ export default Plugin.define({
       name: "kanban",
       render: () => <Board />,
     })
+    context.ui.slot({
+      append: "session.panel",
+      render: (panel: any) => (
+        <Show when={panel.name === "agent-tasks.kanban"}>
+          <BoardPanel panel={panel} />
+        </Show>
+      ),
+    })
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
         {
           id: "agent-tasks-kanban.open",
-          title: "Kanban: open board",
+          title: "Kanban: open side panel",
           group: "Agent tasks",
           palette: true,
           slash: { name: "kanban" },
+          run: () => {
+            const opened = context.ui.panel.open("agent-tasks.kanban")
+            if (opened === false) {
+              context.ui.toast.show({ message: "No session open — showing the full board", variant: "info" })
+              context.ui.router.navigate({ type: "plugin", name: "kanban" })
+            }
+          },
+        },
+        {
+          id: "agent-tasks-kanban.open-full",
+          title: "Kanban: open full board",
+          group: "Agent tasks",
+          palette: true,
           run: () => context.ui.router.navigate({ type: "plugin", name: "kanban" }),
         },
       ],
