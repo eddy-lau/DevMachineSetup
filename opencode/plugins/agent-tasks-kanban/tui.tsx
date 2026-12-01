@@ -11,7 +11,7 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs"
 
 const BOARD_URL = "http://127.0.0.1:8765"
 const WEB_URL = "http://127.0.0.1:8765/"
@@ -439,12 +439,27 @@ function BoardPanel(props: { panel: any }) {
     } catch {}
   }
 
+  // Key events arrive duplicated (~450 ms apart = key-repeat timing), and empty
+  // statuses make jumps look random. Debounce, then jump to the next status
+  // that actually has cards.
+  let lastSwitch = { dir: 0, at: 0 }
   const switchStatus = (delta: number) => {
     keyLog(`switchStatus ${delta} from ${selStatus()} (dialog=${dialogOpen()})`)
-    const next = Math.max(0, Math.min(statuses().length - 1, selStatus() + delta))
+    const now = Date.now()
+    if (lastSwitch.dir === delta && now - lastSwitch.at < 600) {
+      keyLog("debounced duplicate")
+      return
+    }
+    lastSwitch = { dir: delta, at: now }
+    const list = statuses()
+    let next = selStatus()
+    while (true) {
+      next = Math.max(0, Math.min(list.length - 1, next + delta))
+      if (next === selStatus() || cardsFor(list[next]).length > 0) break
+    }
     setSelStatus(next)
     setSelRow(0)
-    writeLastView(statuses()[next] ?? "")
+    writeLastView(list[next] ?? "")
   }
 
   onMount(() => {
