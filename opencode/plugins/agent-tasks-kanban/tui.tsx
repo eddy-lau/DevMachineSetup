@@ -11,7 +11,7 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 
 const BOARD_URL = "http://127.0.0.1:8765"
 const WEB_URL = "http://127.0.0.1:8765/"
@@ -365,13 +365,7 @@ function BoardPanel(props: { panel: any }) {
   const context = usePlugin()
   const [data, setData] = createSignal<BoardData | null>(null)
   const [error, setError] = createSignal("")
-  const [selStatus, rawSet] = createSignal(0)
-  const setSelStatus = (value: number) => {
-    keyLog(`SET ${value} (current ${selStatus()})`)
-    rawSet(value)
-    keyLog(`sync readback ${selStatus()} (wanted ${value})`)
-    setTimeout(() => keyLog(`t+300 readback ${selStatus()}`), 300)
-  }
+  const [selStatus, setSelStatus] = createSignal(0)
   const [selRow, setSelRow] = createSignal(0)
   const [showArchived, setShowArchived] = createSignal(false)
   const [dialogOpen, setDialogOpen] = createSignal(false)
@@ -383,6 +377,7 @@ function BoardPanel(props: { panel: any }) {
     const list = showArchived() ? board.columns : board.columns.filter((col) => board.live_columns.includes(col))
     return list.filter((status) => board.cards.some((card) => card.status === status))
   }
+  const countFor = (name: string) => (data()?.cards ?? []).filter((card) => card.status === name).length
   const status = () => statuses()[selStatus()] ?? ""
   const cards = () => {
     const board = data()
@@ -439,31 +434,19 @@ function BoardPanel(props: { panel: any }) {
     else context.ui.panel.close()
   }
 
-  const instanceId = Math.random().toString(36).slice(2, 7)
-  const keyLog = (message: string) => {
-    try {
-      appendFileSync("/tmp/kanban-keys.log", `${new Date().toISOString()} [${instanceId}] ${message}\n`)
-    } catch {}
-  }
-
   // Key events arrive duplicated (~450 ms apart = key-repeat timing), and empty
   // statuses make jumps look random. Debounce, then jump to the next status
   // that actually has cards.
   let lastSwitch = { dir: 0, at: 0 }
   const switchStatus = (delta: number) => {
-    keyLog(`switchStatus ${delta} from ${selStatus()}`)
-    setTimeout(() => keyLog(`post-set selStatus=${selStatus()} selRow=${selRow()}`), 80)
     const now = Date.now()
-    if (lastSwitch.dir === delta && now - lastSwitch.at < 600) {
-      keyLog("debounced duplicate")
-      return
-    }
+    if (lastSwitch.dir === delta && now - lastSwitch.at < 600) return
     lastSwitch = { dir: delta, at: now }
     const list = statuses()
     let next = selStatus()
     while (true) {
       next = Math.max(0, Math.min(list.length - 1, next + delta))
-      if (next === selStatus() || cardsFor(list[next]).length > 0) break
+      if (next === selStatus() || countFor(list[next]) > 0) break
     }
     setSelStatus(next)
     setSelRow(0)
@@ -478,7 +461,6 @@ function BoardPanel(props: { panel: any }) {
     onCleanup(() => {
       clearInterval(timer)
       process.stdout.off("resize", onResize)
-      keyLog("unmount: popping mode")
       pushModeRef?.()
       pushModeRef = undefined
     })
@@ -488,10 +470,8 @@ function BoardPanel(props: { panel: any }) {
   onMount(() => {
     // Claim panel input: switch the keymap into our own input mode so the very
     // first keypress lands on this layer instead of the host composer.
-    keyLog(`panel mount: width=${String(props.panel?.width)} presentation=${String(props.panel?.presentation)} focused=${String(props.panel?.focused)}`)
     props.panel?.focus?.()
     pushModeRef = context.keymap.mode.push("agent-tasks-kanban")
-    keyLog("mode pushed: agent-tasks-kanban")
   })
 
   context.keymap.layer(() => ({
