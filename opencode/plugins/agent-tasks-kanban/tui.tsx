@@ -445,6 +445,7 @@ function BoardPanel(props: { panel: any }) {
   let lastSwitch = { dir: 0, at: 0 }
   const switchStatus = (delta: number) => {
     keyLog(`switchStatus ${delta} from ${selStatus()} (dialog=${dialogOpen()})`)
+    setTimeout(() => keyLog(`post-set selStatus=${selStatus()} selRow=${selRow()}`), 80)
     const now = Date.now()
     if (lastSwitch.dir === delta && now - lastSwitch.at < 600) {
       keyLog("debounced duplicate")
