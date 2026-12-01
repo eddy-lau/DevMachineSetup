@@ -393,7 +393,11 @@ function BoardPanel(props: { panel: any }) {
       ? matchStatus(list, requestedStatus)
       : (readLastView() ? matchStatus(list, readLastView()) : -1)
     requestedStatus = null
-    if (wanted >= 0 && wanted !== selStatus()) { setSelStatus(wanted); setSelRow(0) }
+    if (wanted >= 0 && wanted !== selStatus()) { setSelStatus(wanted); setSelRow(0); return }
+    if (wanted < 0 && cardsFor(list[selStatus()] ?? "").length === 0 && list.length) {
+      const first = list.findIndex((status) => cardsFor(status).length > 0)
+      if (first >= 0) setSelStatus(first)
+    }
   })
   const selected = (): Card | undefined => cards()[Math.min(selRow(), Math.max(0, cards().length - 1))]
 
