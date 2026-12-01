@@ -448,17 +448,21 @@ function BoardPanel(props: { panel: any }) {
     onCleanup(() => {
       clearInterval(timer)
       process.stdout.off("resize", onResize)
+      pushModeRef?.()
+      pushModeRef = undefined
     })
   })
 
+  let pushModeRef: (() => void) | undefined
   onMount(() => {
-    // Claim panel input immediately, so the first keypress reaches this layer
-    // instead of being swallowed by the host composer.
+    // Claim panel input: switch the keymap into our own input mode so the very
+    // first keypress lands on this layer instead of the host composer.
     props.panel?.focus?.()
+    pushModeRef = context.keymap.mode.push("agent-tasks-kanban")
   })
 
   context.keymap.layer(() => ({
-    mode: "global",
+    mode: "agent-tasks-kanban",
     priority: 100,
     commands: [
       { id: "kanban-panel.prev", bind: "h", enabled: () => !dialogOpen(), run: () => switchStatus(-1) },
