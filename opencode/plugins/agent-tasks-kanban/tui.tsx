@@ -11,10 +11,44 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { spawn } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 
 const BOARD_URL = "http://127.0.0.1:8765"
 const WEB_URL = "http://127.0.0.1:8765/"
 const REFRESH_MS = 30_000
+
+// Status requested via "/kanban <status>"; consumed by the first view that opens.
+let requestedStatus: string | null = null
+
+const LAST_VIEW_FILE = `${process.env.HOME || ""}/.config/opencode/.kanban-last-view.json`
+
+function readLastView(): string {
+  try {
+    if (!existsSync(LAST_VIEW_FILE)) return ""
+    const parsed = JSON.parse(readFileSync(LAST_VIEW_FILE, "utf-8")) as { status?: string }
+    return String(parsed.status ?? "")
+  } catch {
+    return ""
+  }
+}
+
+function writeLastView(status: string): void {
+  try {
+    const dir = LAST_VIEW_FILE.slice(0, LAST_VIEW_FILE.lastIndexOf("/"))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(LAST_VIEW_FILE, JSON.stringify({ status }), "utf-8")
+  } catch {
+    /* best-effort */
+  }
+}
+
+function matchStatus(list: string[], input: string): number {
+  const query = input.trim().toLowerCase()
+  if (!query) return -1
+  const exact = list.findIndex((status) => status.toLowerCase() === query)
+  if (exact >= 0) return exact
+  return list.findIndex((status) => status.toLowerCase().startsWith(query))
+}
 
 const COLORS = {
   text: "#d7dde6",
@@ -176,6 +210,15 @@ function Board() {
       clearInterval(timer)
       process.stdout.off("resize", onResize)
     })
+  })
+
+  createEffect(() => {
+    const list = displayColumns()
+    const wanted = requestedStatus ?? ""
+    if (!list.length || !wanted) return
+    const index = matchStatus(list, wanted)
+    requestedStatus = null
+    if (index >= 0) { setSelCol(index); setSelRow(0) }
   })
 
   context.keymap.layer(() => ({
@@ -343,6 +386,15 @@ function BoardPanel(props: { panel: any }) {
   createEffect(() => {
     if (selStatus() >= statuses().length) setSelStatus(Math.max(0, statuses().length - 1))
   })
+  createEffect(() => {
+    const list = statuses()
+    if (!list.length) return
+    const wanted = requestedStatus
+      ? matchStatus(list, requestedStatus)
+      : (readLastView() ? matchStatus(list, readLastView()) : -1)
+    requestedStatus = null
+    if (wanted >= 0 && wanted !== selStatus()) { setSelStatus(wanted); setSelRow(0) }
+  })
   const selected = (): Card | undefined => cards()[Math.min(selRow(), Math.max(0, cards().length - 1))]
 
   const load = async () => {
@@ -382,8 +434,10 @@ function BoardPanel(props: { panel: any }) {
   }
 
   const switchStatus = (delta: number) => {
-    setSelStatus((current) => Math.max(0, Math.min(statuses().length - 1, current + delta)))
+    const next = Math.max(0, Math.min(statuses().length - 1, selStatus() + delta))
+    setSelStatus(next)
     setSelRow(0)
+    writeLastView(statuses()[next] ?? "")
   }
 
   onMount(() => {
@@ -485,8 +539,10 @@ export default Plugin.define({
           title: "Kanban: open side panel",
           group: "Agent tasks",
           palette: true,
-          slash: { name: "kanban" },
-          run: () => {
+          slash: { name: "kanban", arguments: true },
+          run: (input?: string) => {
+            const status = (input ?? "").trim()
+            if (status) requestedStatus = status
             const opened = context.ui.panel.open("agent-tasks.kanban")
             if (opened === false) {
               context.ui.toast.show({ message: "No session open — showing the full board", variant: "info" })
