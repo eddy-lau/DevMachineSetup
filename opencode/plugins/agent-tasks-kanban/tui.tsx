@@ -433,9 +433,10 @@ function BoardPanel(props: { panel: any }) {
     else context.ui.panel.close()
   }
 
+  const instanceId = Math.random().toString(36).slice(2, 7)
   const keyLog = (message: string) => {
     try {
-      appendFileSync("/tmp/kanban-keys.log", `${new Date().toISOString()} ${message}\n`)
+      appendFileSync("/tmp/kanban-keys.log", `${new Date().toISOString()} [${instanceId}] ${message}\n`)
     } catch {}
   }
 
@@ -444,7 +445,7 @@ function BoardPanel(props: { panel: any }) {
   // that actually has cards.
   let lastSwitch = { dir: 0, at: 0 }
   const switchStatus = (delta: number) => {
-    keyLog(`switchStatus ${delta} from ${selStatus()} (dialog=${dialogOpen()})`)
+    keyLog(`switchStatus ${delta} from ${selStatus()}`)
     setTimeout(() => keyLog(`post-set selStatus=${selStatus()} selRow=${selRow()}`), 80)
     const now = Date.now()
     if (lastSwitch.dir === delta && now - lastSwitch.at < 600) {
