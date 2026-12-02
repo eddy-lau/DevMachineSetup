@@ -97,7 +97,6 @@ cask "font-sarasa-gothic"
 cask "gcloud-cli"
 cask "ghostty"
 cask "libreoffice"
-cask "lm-studio"
 cask "ngrok"
 cask "opgginc/tap/opencode-bar", trusted: true
 cask "teddychan/tap/yahoo-keykey-2", trusted: true

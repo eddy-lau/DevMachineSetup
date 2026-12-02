@@ -36,10 +36,12 @@ Installed with Homebrew (52 formulae, top-level only — see [Brewfile](../Brewf
 
 **AI and local inference**
 
-`llama.cpp`, `whisper.cpp`, `llmfit`, `rtk`, LM Studio (cask)
+`llama.cpp`, `whisper.cpp`, `llmfit`, `rtk`
 
 Local models are served by **Ollama** only (see `setup/services.md`). Kapitsa
-was uninstalled 2026-12-02; do not reinstall it for agent fallbacks.
+was uninstalled 2026-12-02; LM Studio was removed the same day (unused: no
+models ever downloaded, server never enabled) — do not reinstall either for
+agent fallbacks.
 
 **Cloud**
 
