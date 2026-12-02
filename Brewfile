@@ -81,7 +81,6 @@ brew "llama.cpp"
 brew "whisper.cpp"
 brew "llmfit"
 brew "rtk"
-brew "nace-ai/tap/kapitsa", trusted: true
 
 # Cloud
 brew "awscli"
