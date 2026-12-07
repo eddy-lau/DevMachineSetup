@@ -54,6 +54,11 @@ dns-sd -q o-o.myaddr.l.google.com TXT
 /Applications/Tailscale.app/Contents/MacOS/Tailscale status
 /Applications/Tailscale.app/Contents/MacOS/Tailscale ping --c 2 100.64.26.43
 
+# 4. ts.net names resolve and the kanban Serve URL answers (needs /etc/resolver/ts.net;
+#    installed 2026-12-08 — before that, accept-dns=false left *.ts.net unresolvable)
+dscacheutil -q host -a name eddies-mac-mini.tail767f6b.ts.net
+curl -sS https://eddies-mac-mini.tail767f6b.ts.net/healthz
+
 # 4. Tailnet names resolve
 dscacheutil -q host -a name eddies-mac-mini.tail767f6b.ts.net
 ```
