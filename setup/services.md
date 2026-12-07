@@ -7,7 +7,7 @@
 | AWS CLI | 2.36.49 (source install, arm64) |
 | Google Cloud SDK | 504.0.1 |
 | Docker | 29.1.3 |
-| Tailscale | App Store app + CLI alias |
+| Tailscale | App Store app + CLI alias; DNS handling off, see [VPN alongside Tailscale](vpn.md) |
 | AnyDesk | Unattended access with ACL |
 | Jump Desktop | Remote desktop client |
 | ngrok | Tunnel client |

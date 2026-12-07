@@ -9,7 +9,7 @@ Code extension, and global npm/uv tool.
 | Model | Mac mini (`Mac16,11`) |
 | Chip | Apple M4 Pro, 14 cores (10 performance / 4 efficiency) |
 | Memory | 48 GB |
-| OS | macOS 27.0.1 (build 26A434) |
+| OS | macOS 27.2.1 (build 26B131) |
 | Architecture | arm64 (Apple Silicon) |
 | Homebrew prefix | `/opt/homebrew` |
 | Shell | zsh |
@@ -22,6 +22,7 @@ Code extension, and global npm/uv tool.
 - [Runtimes](setup/runtimes.md)
 - [Tools and applications](setup/tools.md)
 - [Cloud, remote access, and identity](setup/services.md)
+- [VPN alongside Tailscale](setup/vpn.md)
 - [Restore from Brewfile](#restore-from-brewfile)
 - [OpenCode](opencode/README.md)
 - [Maintenance](setup/maintenance.md)
