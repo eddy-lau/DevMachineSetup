@@ -240,6 +240,25 @@ process per user-data-dir, so the LaunchAgent is the sole owner; never start
 another Chrome on that profile. Port 9229 is used because the daily Chrome already
 holds 9222.
 
+The agent also passes `--disable-features=Glic,OmniboxEverywhere`. Chrome 157 puts
+a menu-bar status icon for Omnibox Everywhere (and, when enabled, for Gemini) in
+the macOS menu bar; Chrome for Testing draws the Omnibox Everywhere icon blank, so
+it shows up as an empty 24 pt slot. The feature is off in the Chromium source but
+turned on by a Finch field trial, so the command line is the only reliable switch.
+
+Keep this as the **single** `--disable-features=` switch in the plist — Chrome
+honours only the last one, so a second switch silently cancels the first. After
+editing the plist, reload the definition; `launchctl kickstart -k` reuses the
+cached one:
+
+```bash
+launchctl bootout "gui/$(id -u)/ai.chrome.shared"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ai.chrome.shared.plist"
+```
+
+Restarting closes every open tab in the shared browser; the WhatsApp and Teams
+tabs are reopened by their skills on the next tick.
+
 Why CfT instead of `/Applications/Google Chrome.app`: the automation browser must
 have its own bundle identity. When the headless instance was the real Chrome app,
 macOS treated Chrome as already running, so clicking the Dock icon only activated

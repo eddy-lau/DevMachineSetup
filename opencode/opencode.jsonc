@@ -81,7 +81,11 @@
   },
 
   // Remote plugin packages only. Local mini-only plugins are excluded.
-  "plugins": ["github:eddy-lau/opencode-file-viewer"],
+  "plugins": [
+    "github:eddy-lau/opencode-file-viewer",
+    "./plugins/shared-memory/opencode",
+    "./plugins/agent-tasks-kanban"
+  ],
 
   "mcp": {
     "servers": {
@@ -98,7 +102,7 @@
         "command": [
           "uvx",
           "--from",
-          "git+https://github.com/oraios/serena",
+          "serena-agent==2.1.0",
           "serena",
           "start-mcp-server",
           "--project-from-cwd",
@@ -106,7 +110,12 @@
           "ide",
           "--open-web-dashboard",
           "False"
-        ]
+        ],
+        "protocol": "2026-07-28",
+        "timeout": {
+          "startup": 120000,
+          "catalog": 30000
+        }
       },
       "chrome_devtools": {
         "type": "local",
