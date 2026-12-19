@@ -68,6 +68,7 @@ brew "wget"
 # Terminal and system utilities
 brew "neovim"
 brew "tmux"
+brew "herdr"
 brew "yazi"
 brew "ripgrep"
 brew "tree"

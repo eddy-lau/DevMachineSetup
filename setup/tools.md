@@ -2,7 +2,7 @@
 
 ## CLI toolset
 
-Installed with Homebrew (52 formulae, top-level only — see [Brewfile](../Brewfile)).
+Installed with Homebrew (53 formulae, top-level only — see [Brewfile](../Brewfile)).
 
 <details>
 <summary>Full list by category</summary>
@@ -32,7 +32,8 @@ Installed with Homebrew (52 formulae, top-level only — see [Brewfile](../Brewf
 
 **Terminal and productivity**
 
-`neovim`, `tmux`, `yazi`, `ripgrep`, `tree`, `btop`, `mactop`, `mole`, `cliclick`
+`neovim`, `tmux`, `herdr`, `yazi`, `ripgrep`, `tree`, `btop`, `mactop`, `mole`,
+`cliclick`
 
 **AI and local inference**
 
@@ -52,6 +53,36 @@ agent fallbacks.
 `basictex` (cask)
 
 </details>
+
+### Herdr: TUI vs Core
+
+Two separate runtimes, both installed:
+
+| | Herdr TUI | Herdr Core |
+|---|---|---|
+| Command | `herdr` (Homebrew formula) | `hc` / `herdr-core` (vendor installer → `~/.local/share/herdr-core`, symlinked from `~/.local/bin`) |
+| Update | `brew upgrade herdr` | `hc update` |
+| Used by | Terminal UI | Herdr desktop app, Herdr mobile app |
+
+Each runs its own server. Terminals started in one are invisible to the other, so
+agents in Herdr TUI panes never show up on the phone (see `setup/services.md`).
+
+For Antigravity CLI sessions in Herdr, prefer `mgy-cli` (`~/.local/bin/mgy-cli`,
+symlinked from [`eddy-lau/mgy`](https://github.com/eddy-lau/mgy)) instead of the
+full-screen `agy` TUI. It is a line-oriented client over the mgy gateway, shares
+the same sessions as Multigravity, reports working/blocked/idle and resume state
+to Herdr, and supports approvals in scrollback:
+
+```bash
+mgy-cli --continue          # latest session for cwd (else latest global)
+mgy-cli --attach <id>       # specific session (or unique id prefix / title)
+mgy-cli --new               # new session in cwd
+mgy-cli --list              # recent sessions
+```
+
+If mgy rejects a workspace on the external volume, add it to
+`MULTIGRAVITY_ALLOWED_WORKSPACE_ROOTS` in `~/.multigravity/.env` and restart
+`mgy` (`MULTIGRAVITY_ALLOWED_WORKSPACE_ROOTS=~:/Volumes/Orico/Projects`).
 
 ## GUI applications
 
